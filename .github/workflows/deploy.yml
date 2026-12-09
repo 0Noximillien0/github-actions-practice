@@ -1,0 +1,105 @@
+
+name: Full Stack Application Deployment Test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  COMPOSE_PROJECT_NAME: myapp
+
+jobs:
+  deploy-and-test:
+    runs-on: [self-hosted, Windows, X64]
+
+    steps:
+      # 1. Получение файлов проекта
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Проверка Docker
+      - name: Check Docker
+        run: docker version
+        shell: pwsh
+
+      # 3. Создание .env из GitHub Secrets
+      - name: Create .env file
+        shell: pwsh
+        run: |
+          @"
+          DB_HOST=${{ secrets.DB_HOST }}
+          DB_PORT=${{ secrets.DB_PORT }}
+          DB_NAME=${{ secrets.DB_NAME }}
+          DB_USER=${{ secrets.DB_USER }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+          APP_PORT=${{ secrets.APP_PORT }}
+          APP_SECRET=${{ secrets.APP_SECRET }}
+          API_KEY=${{ secrets.API_KEY }}
+          COMPOSE_PROJECT_NAME=${{ env.COMPOSE_PROJECT_NAME }}
+          "@ | Set-Content -Path .env -Encoding utf8
+
+      # 4. Запуск Docker Compose
+      - name: Start Docker Compose
+        shell: pwsh
+        run: docker compose up -d
+
+      # 5. Проверка контейнеров
+      - name: Check containers
+        shell: pwsh
+        run: |
+          docker compose ps
+
+      # 6. Проверка работы приложения
+      - name: Test application
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 30
+
+          $url = "http://localhost:$env:APP_PORT/health"
+
+          try {
+            $response = Invoke-WebRequest -Uri $url -TimeoutSec 15
+            Write-Host "Application is working!"
+            Write-Host $response.StatusCode
+          }
+          catch {
+            Write-Host "Application health check failed"
+            docker compose logs
+            exit 1
+          }
+        env:
+          APP_PORT: ${{ secrets.APP_PORT }}
+
+      # 7. Создание безопасного отчета
+      - name: Create test report
+        if: always()
+        shell: pwsh
+        run: |
+          @"
+          # Deployment Test Report
+          - Application deployment completed
+          - Docker Compose status collected
+          - Workflow: ${{ github.workflow }}
+          "@ | Set-Content test-report.md
+
+          docker compose ps > docker-ps.txt
+
+      # 8. Сохранение логов
+      - name: Save Docker logs
+        if: always()
+        shell: pwsh
+        run: |
+          docker compose logs > deployment-logs.txt
+
+      # 9. Сохранение артефактов
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: |
+            test-report.md
+            docker-ps.txt
+            deployment-logs.txt
+          retention-days: 30
